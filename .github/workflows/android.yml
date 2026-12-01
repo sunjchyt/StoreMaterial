@@ -1,0 +1,41 @@
+name: StoreMaterial Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout pinned Apache-2.0 ProxyPin
+        run: |
+          git clone https://github.com/wanghongenpin/proxypin.git upstream
+          git -C upstream checkout 95b4b019eded3f52430650d41066359386d6ee0a
+          python3 apply_patch.py upstream
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - name: Build test APK
+        working-directory: upstream
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StoreMaterial-V0.1-debug
+          path: |
+            upstream/build/app/outputs/flutter-apk/app-debug.apk
+            upstream/LICENSE
+            README.md
+          if-no-files-found: error
