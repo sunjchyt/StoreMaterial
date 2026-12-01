@@ -1,9 +1,9 @@
-# StoreMaterial 门店素材 V0.1.2
+# StoreMaterial 门店素材 V0.1.3
 
 基于 Apache-2.0 ProxyPin 的独立门店素材原型。上游固定 commit `95b4b019eded3f52430650d41066359386d6ee0a`，保留其版权和 LICENSE 及适用 NOTICE。新增代码仅处理本人或授权素材，不重放请求、不导出请求头、URL 或登录凭据。不得提交原 APK、HAR 或账号凭据。
 
 ## 构建
-Actions → StoreMaterial Android → Run workflow → Artifacts → StoreMaterial-V0.1.2-debug。Debug APK 可能与 ProxyPin 包名冲突，尚未编译和真机验证。
+Actions → StoreMaterial Android → Run workflow → Artifacts → StoreMaterial-V0.1.3-debug。Debug APK 可能与 ProxyPin 包名冲突，尚未编译和真机验证。
 
 ## 功能
 移动端新增门店素材入口，显式开始/停止；图片解码、动静态分类、视频连续区间完整性校验、按字节去重、HAR 导入、图片预览、分类 ZIP 导出。静态装修图仅是候选；视频暂仅显示图标，未实现视频播放。流式响应若缺少完整 body 不会自动重试。仅采用上游正常抓包机制，不绕过证书或访问限制。测试完毕关闭 VPN 并移除测试 CA。发布前需复核上游 CA 安全机制和签名。
@@ -13,3 +13,6 @@ Actions → StoreMaterial Android → Run workflow → Artifacts → StoreMateri
 
 ## V0.1.2
 修复 CI 中 sdkmanager 未安装或不在 PATH 的错误。显式初始化 Android SDK，验证 API 37 的 android.jar；构建后检查 APK ZIP 完整性及签名。尚未完成该版本构建与真机测试。
+
+## V0.1.3
+根据运行 46594672229 的真实日志移除 setup-android@v3（其调用已不存在的 tools 包而失败）。直接使用 runner 预装的 cmdline-tools/latest/bin/sdkmanager；仅在缺少 API 37 时安装，并检查 android.jar。保留 APK 完整性及签名校验。该版本尚未编译和真机验证。

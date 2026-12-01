@@ -25,31 +25,33 @@ jobs:
           flutter-version: '3.47.9'
           channel: stable
           cache: true
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-      - name: Install and verify Android SDK 37
+      - name: Use preinstalled Android SDK
         shell: bash
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          test -n "$SDK_ROOT"
-          SDK_MANAGER="$(command -v sdkmanager || true)"
-          if [ -z "$SDK_MANAGER" ]; then
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK_ROOT"
+          SDK_MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_MANAGER" ]; then
             SDK_MANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -n 1)"
           fi
           test -x "$SDK_MANAGER"
           "$SDK_MANAGER" --sdk_root="$SDK_ROOT" --version
-          "$SDK_MANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37"
+          if [ ! -s "$SDK_ROOT/platforms/android-37/android.jar" ]; then
+            "$SDK_MANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37"
+          fi
           test -s "$SDK_ROOT/platforms/android-37/android.jar"
           echo "Android SDK 37 verified"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          dirname "$SDK_MANAGER" >> "$GITHUB_PATH"
+          flutter config --android-sdk "$SDK_ROOT"
       - name: Build test APK
         working-directory: upstream
         run: |
           flutter pub get
           flutter gen-l10n
-          flutter build apk --debug --build-name=0.1.2 --build-number=3
+          flutter build apk --debug --build-name=0.1.3 --build-number=4
       - name: Verify APK
         shell: bash
         run: |
@@ -64,7 +66,7 @@ jobs:
           sha256sum "$APK"
       - uses: actions/upload-artifact@v4
         with:
-          name: StoreMaterial-V0.1.2-debug
+          name: StoreMaterial-V0.1.3-debug
           path: |
             upstream/build/app/outputs/flutter-apk/app-debug.apk
             upstream/LICENSE
