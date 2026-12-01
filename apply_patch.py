@@ -20,3 +20,21 @@ for old, new in changes:
 shutil.copytree(here/'overlay/lib/store_media', root/'lib/store_media', dirs_exist_ok=True)
 p.write_text(s, encoding='utf-8')
 print('Applied store media overlay')
+
+# Build a signed test APK without requiring a private production keystore.
+gradle = root / 'android/app/build.gradle'
+g = gradle.read_text(encoding='utf-8')
+for old, new in [
+    ('compileSdk flutter.compileSdkVersion', 'compileSdk 37'),
+    ('debug {\n            signingConfig signingConfigs.release', 'debug {\n            signingConfig signingConfigs.debug'),
+]:
+    if g.count(old) != 1:
+        raise SystemExit(f'Expected exactly one Gradle anchor: {old}')
+    g = g.replace(old, new, 1)
+gradle.write_text(g, encoding='utf-8')
+manifest = root / 'android/app/src/main/AndroidManifest.xml'
+m = manifest.read_text(encoding='utf-8')
+if m.count('android:label="ProxyPin"') != 1:
+    raise SystemExit('Unexpected Android app label')
+manifest.write_text(m.replace('android:label="ProxyPin"', 'android:label="门店素材"'), encoding='utf-8')
+print('Applied Android SDK 37, debug signing and app label')
