@@ -151,7 +151,7 @@ class StoreMedia extends ChangeNotifier {
     }
     notifyListeners();
   }
-  Future<String?> export(List<MediaItem> selected) async {
+  Future<Uri?> export(List<MediaItem> selected) async {
     final archive = Archive();
     for (var i = 0; i < selected.length; i++) {
       final m = selected[i];
@@ -183,7 +183,7 @@ class _StoreMediaPageState extends State<StoreMediaPage> {
       const Padding(padding: EdgeInsets.all(12), child: Text('仅采集本人或已授权的素材。需先在 ProxyPin 开启正常抓包；图片墙仅标记候选，原始图片尺寸不改写。')),
       Wrap(spacing: 8, runSpacing: 4, children: [
         FilledButton(onPressed: busy ? null : () => s.active ? s.stop() : s.start(), child: Text(s.active ? '停止采集' : '开始采集')),
-        OutlinedButton(onPressed: busy ? null : () => run(() async { final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['har'], withData: true); final data = r?.files.single.bytes; if (data != null) await s.importHar(data); }), child: const Text('导入 HAR')),
+        OutlinedButton(onPressed: busy ? null : () => run(() async { final file = await FilePicker.pickFile(type: FileType.any); if (file != null) { if (await file.length() > StoreMedia.limit) throw FormatException('HAR too large'); await s.importHar(await file.readAsBytes()); } }), child: const Text('导入 HAR')),
         OutlinedButton(onPressed: busy || visible.isEmpty ? null : () => run(() async { final p = await s.export(List.of(visible)); if (mounted && p != null) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已导出 ZIP'))); }), child: const Text('导出当前分类')),
         TextButton(onPressed: busy ? null : s.clear, child: const Text('清空')),
       ]),

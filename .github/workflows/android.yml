@@ -40,7 +40,8 @@ jobs:
           flutter pub get
           grep -A 8 '^  permission_handler_android:' pubspec.lock
           flutter gen-l10n
-          flutter build apk --debug --build-name=0.1.4 --build-number=5
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib/store_media/store_media.dart
+          flutter build apk --debug --build-name=0.1.5 --build-number=6
       - name: Verify APK
         shell: bash
         run: |
@@ -55,7 +56,7 @@ jobs:
           sha256sum "$APK"
       - uses: actions/upload-artifact@v4
         with:
-          name: StoreMaterial-V0.1.4-debug
+          name: StoreMaterial-V0.1.5-debug
           path: |
             upstream/build/app/outputs/flutter-apk/app-debug.apk
             upstream/LICENSE
