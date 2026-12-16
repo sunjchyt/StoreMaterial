@@ -159,6 +159,130 @@ class StoreMedia extends ChangeNotifier {
     }
     notifyListeners();
   }
+  // Offline PCAP import: classic IPv4/TCP HTTP/1.x Content-Length.
+  // Never replay requests, decrypt TLS, or export capture credentials.
+  Future<void> importPcap(Uint8List data) async {
+    if (data.length < 24 || data.length > limit) throw const FormatException('PCAP 大小异常');
+    final bd = ByteData.sublistView(data);
+    final magic = bd.getUint32(0);
+    final little = magic == 0xd4c3b2a1 || magic == 0x4d3cb2a1;
+    if (!little && magic != 0xa1b2c3d4 && magic != 0xa1b23c4d) {
+      throw const FormatException('仅支持经典 PCAP，不支持 PCAPNG');
+    }
+    final endian = little ? Endian.little : Endian.big;
+    final link = bd.getUint32(20, endian);
+    if (link != 1 && link != 101) throw const FormatException('不支持该链路类型');
+    stop();
+    clear();
+    final generation = _generation;
+    final flows = <String, Map<int, Uint8List>>{};
+    final reverse = <String, String>{};
+    int pos = 24;
+    while (pos + 16 <= data.length) {
+      final len = bd.getUint32(pos + 8, endian);
+      pos += 16;
+      if (len > 4000000 || pos + len > data.length) throw const FormatException('截断或异常数据包');
+      final endPacket = pos + len;
+      final ip = pos + (link == 1 ? 14 : 0);
+      pos = endPacket;
+      if (ip + 20 > endPacket || data[ip] >> 4 != 4 || data[ip + 9] != 6 ||
+          (bd.getUint16(ip + 6) & 0x3fff) != 0) continue;
+      final ihl = (data[ip] & 15) * 4;
+      final tcp = ip + ihl;
+      if (ihl < 20 || tcp + 20 > endPacket) continue;
+      final payload = tcp + (data[tcp + 12] >> 4) * 4;
+      final ipEnd = ip + bd.getUint16(ip + 2);
+      final end = ipEnd < endPacket ? ipEnd : endPacket;
+      if (payload < tcp + 20 || payload >= end) continue;
+      final a = bd.getUint32(ip + 12).toString() + ':' + bd.getUint16(tcp).toString();
+      final b = bd.getUint32(ip + 16).toString() + ':' + bd.getUint16(tcp + 2).toString();
+      final key = a + '>' + b;
+      reverse[key] = b + '>' + a;
+      final seq = bd.getUint32(tcp + 4);
+      final segments = flows.putIfAbsent(key, () => <int, Uint8List>{});
+      final old = segments[seq];
+      if (old == null || old.length < end - payload) {
+        segments[seq] = Uint8List.sublistView(data, payload, end);
+      }
+    }
+    if (pos != data.length) throw const FormatException('截断的 PCAP 包头');
+    List<Uint8List> streams(Map<int, Uint8List> parts) {
+      final out = <Uint8List>[];
+      var builder = BytesBuilder(copy: false);
+      int? end;
+      for (final k in (parts.keys.toList()..sort())) {
+        final bytes = parts[k]!;
+        if (end != null && k > end) {
+          out.add(builder.takeBytes());
+          builder = BytesBuilder(copy: false);
+          end = null;
+        }
+        final skip = end == null || k >= end ? 0 : end - k;
+        if (skip < bytes.length) builder.add(Uint8List.sublistView(bytes, skip));
+        if (end == null || k + bytes.length > end) end = k + bytes.length;
+      }
+      if (builder.length > 0) out.add(builder.takeBytes());
+      return out;
+    }
+    String header(String block, String name) {
+      for (final line in block.split('\r\n')) {
+        final i = line.indexOf(':');
+        if (i > 0 && line.substring(0, i).toLowerCase() == name) {
+          return line.substring(i + 1).trim();
+        }
+      }
+      return '';
+    }
+    final requestPattern = RegExp(r'^(GET|HEAD|POST|PUT|DELETE|OPTIONS|PATCH) (\S+) HTTP/1\.[01]\r?$', multiLine: true);
+    final responsePattern = RegExp(r'^HTTP/1\.[01] (\d{3}) [^\r\n]*\r?$', multiLine: true);
+    for (final entry in flows.entries) {
+      if (generation != _generation) break;
+      final other = flows[reverse[entry.key]];
+      if (other == null) continue;
+      final requests = <Uri?>[];
+      for (final raw in streams(other)) {
+        final str = latin1.decode(raw);
+        for (final m in requestPattern.allMatches(str)) {
+          final he = str.indexOf('\r\n\r\n', m.end - 1);
+          if (he < 0) continue;
+          final target = m.group(2)!;
+          final host = header(str.substring(m.start, he), 'host');
+          requests.add(Uri.tryParse(target.startsWith('http') ? target : 'http://' + host + target));
+        }
+      }
+      if (requests.isEmpty) continue;
+      int ri = 0;
+      for (final raw in streams(entry.value)) {
+        final str = latin1.decode(raw);
+        int start = 0;
+        while (start < str.length && ri < requests.length && generation == _generation) {
+          final matches = responsePattern.allMatches(str, start).iterator;
+          if (!matches.moveNext()) break;
+          final m = matches.current;
+          final he = str.indexOf('\r\n\r\n', m.end - 1);
+          if (he < 0) break;
+          final head = str.substring(m.start, he);
+          final code = int.parse(m.group(1)!);
+          final size = int.tryParse(header(head, 'content-length'));
+          final body = he + 4;
+          start = size != null && size >= 0 ? body + size : body;
+          if (code < 200) continue;
+          final url = requests[ri++];
+          if (url == null || !hosts.contains(url.host) || size == null || size < 1 ||
+              start > raw.length || !(code == 200 || code == 206)) continue;
+          final p = url.path.toLowerCase();
+          if (!(p.contains('/business/') || p.contains('/waimaipoi/') ||
+              p.contains('/decoratepic/') || p.contains('/decorationvideo/'))) continue;
+          final mime = header(head, 'content-type').toLowerCase();
+          if (!(mime.startsWith('image/') || mime.startsWith('video/mp4'))) continue;
+          if (size + this.size > limit) { dropped++; continue; }
+          await ingest(url, mime, code, header(head, 'content-range'),
+              Uint8List.fromList(Uint8List.sublistView(raw, body, start)), generation);
+        }
+      }
+    }
+    notifyListeners();
+  }
   Future<Uri?> export(List<MediaItem> selected) async {
     final archive = Archive();
     for (var i = 0; i < selected.length; i++) {
@@ -188,10 +312,10 @@ class _StoreMediaPageState extends State<StoreMediaPage> {
   @override Widget build(BuildContext context) => ListenableBuilder(listenable: s, builder: (context, _) => Scaffold(
     appBar: AppBar(title: const Text('门店素材')),
     body: Column(children: [
-      const Padding(padding: EdgeInsets.all(12), child: Text('仅采集本人或已授权的素材。需先在 ProxyPin 开启正常抓包；图片墙仅标记候选，原始图片尺寸不改写。')),
+      const Padding(padding: EdgeInsets.all(12), child: Text('仅处理本人或授权素材。支持 ProxyPin 正常采集，或导入 PCAPdroid 导出的经典 PCAP。MITM 与证书需在 PCAPdroid 官方应用内设置；本工具不自动安装证书、不解密 PCAP 中的 TLS。尺寸分类仅为候选，每次导入 PCAP 会清空当前素材。')),
       Wrap(spacing: 8, runSpacing: 4, children: [
         FilledButton(onPressed: busy ? null : () => s.active ? s.stop() : s.start(), child: Text(s.active ? '停止采集' : '开始采集')),
-        OutlinedButton(onPressed: busy ? null : () => run(() async { final file = await FilePicker.pickFile(type: FileType.any); if (file != null) { final length = await file.length(); if (length == null || length > StoreMedia.limit) throw FormatException('HAR size unavailable or too large'); final data = await file.readAsBytes(); if (data.length > StoreMedia.limit) throw FormatException('HAR too large'); await s.importHar(data); } }), child: const Text('导入 HAR')),
+        OutlinedButton(onPressed: busy ? null : () => run(() async { final file = await FilePicker.pickFile(type: FileType.any); if (file != null) { final length = await file.length(); if (length == null || length > StoreMedia.limit) throw FormatException('HAR size unavailable or too large'); final data = await file.readAsBytes(); if (data.length > StoreMedia.limit) throw const FormatException('文件超限'); final name = file.name.toLowerCase(); if (name.endsWith('.pcap') || name.endsWith('.pcapng')) { await s.importPcap(data); } else { await s.importHar(data); } } }), child: const Text('导入 PCAP/HAR')),
         OutlinedButton(onPressed: busy || visible.isEmpty ? null : () => run(() async { final p = await s.export(List.of(visible)); if (mounted && p != null) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已导出 ZIP'))); }), child: const Text('导出当前分类')),
         TextButton(onPressed: busy ? null : s.clear, child: const Text('清空')),
       ]),
