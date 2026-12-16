@@ -1,4 +1,4 @@
-# StoreMaterial 门店素材 V0.1.6
+# StoreMaterial 门店素材 V0.1.7
 
 基于 Apache-2.0 ProxyPin 的独立门店素材原型。上游固定 commit `95b4b019eded3f52430650d41066359386d6ee0a`，保留其版权和 LICENSE 及适用 NOTICE。新增代码仅处理本人或授权素材，不重放请求、不导出请求头、URL 或登录凭据。不得提交原 APK、HAR 或账号凭据。
 
@@ -25,3 +25,15 @@ Actions → StoreMaterial Android → Run workflow → Artifacts → StoreMateri
 
 ## V0.1.6
 运行 46606782359 的静态分析发现文件长度可空。明确拒绝未知长度或超限文件，并在读取后复核实际字节长度。保留静态分析、APK 校验和许可。构建及真机验证待完成。
+
+## V0.1.7 试验版（PCAPdroid 导入）
+保留 ProxyPin 采集与 HAR 导入，新增经典 PCAP 文件离线导入。每次导入清空当前素材，建议每个文件仅包含一间已授权店铺。依据已确认样本的路径和尺寸提供图片墙、海报、店招、LOGO、视频封面候选分类，不保证任意门店都使用相同尺寸。仅提取完整 HTTP 图片响应和完整连续视频；不足的视频仅计数，不生成损坏视频。PCAP 中未解密的 TLS、HTTP/2、IPv6、PCAPNG 和 chunked 响应暂不支持。没有店铺ID字段映射，不自动关联跨店铺素材。保留原始图片字节。
+
+### 模拟器安装顺序
+1. 使用支持 x86_64 或 arm64-v8a 的 Android 7+ 模拟器。
+2. 从官方发布页安装 PCAPdroid：https://github.com/emanuele-f/PCAPdroid/releases
+3. 若在授权测试中确实需要 TLS 解密，通过官方应用指引安装对应 MITM 附加组件：https://github.com/emanuele-f/PCAPdroid-mitm/releases 。证书由当前安装环境生成并由用户在系统中确认，不复用手机私钥，不关闭 TLS 验证，不绕过证书限制。
+4. 在 PCAPdroid 完成授权采集后停止采集，导出经典 PCAP。不要同时运行两个 VPN 采集服务。
+5. 在本应用选择门店素材 → 导入 PCAP/HAR → 选择 PCAP → 查看候选分类 → 导出 ZIP。仅处理 PCAP 已有的明文 HTTP 内容，不能保证 MITM 的解密内容包含在 PCAP 中。
+
+第三方 APK 独立安装，未重新打包或自动安装。本仓库为公开仓库，不提交真实抓包、证书、登录凭据或店铺原始素材。V0.1.7 待 CI 构建及模拟器验证。
