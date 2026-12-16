@@ -1,0 +1,32 @@
+name: Publish V0.1.7 test APK
+on:
+  push:
+    branches: [pcap-import-v0.1.7]
+    paths: ['.github/workflows/publish-v017.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download verified build and publish APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download 49786045065 --name StoreMaterial-V0.1.7-debug --dir release-input
+          mapfile -t apks < <(find release-input -type f -name app-debug.apk)
+          test "${#apks[@]}" = 1
+          mkdir -p release-files
+          cp "${apks[0]}" release-files/StoreMaterial-V0.1.7-debug.apk
+          unzip -tq release-files/StoreMaterial-V0.1.7-debug.apk
+          mapfile -t licenses < <(find release-input -type f -name LICENSE)
+          test "${#licenses[@]}" = 1
+          cp "${licenses[0]}" release-files/LICENSE
+          sha256sum release-files/StoreMaterial-V0.1.7-debug.apk > release-files/SHA256SUMS.txt
+          gh release create v0.1.7 release-files/StoreMaterial-V0.1.7-debug.apk release-files/LICENSE release-files/SHA256SUMS.txt --target a5746085ba43daf6c2f1da6ff5a324c36f2fd836 --title 'StoreMaterial V0.1.7 安卓测试版' --prerelease --notes '已通过 CI 编译及 APK 校验。尚未完成模拟器联机验证。支持本地 PCAP/HAR 导入及装修素材候选分类。PCAPdroid 与 MITM 插件需独立安装，未包含证书、抓包或账号数据。基于 Apache-2.0 ProxyPin。'
