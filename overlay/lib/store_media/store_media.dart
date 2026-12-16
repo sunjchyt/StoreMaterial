@@ -12,7 +12,8 @@ class MediaItem {
   final Uint8List bytes;
   final String type, group;
   final int width, height, frames;
-  MediaItem(this.bytes, this.type, this.group, {this.width = 0, this.height = 0, this.frames = 0});
+  final String sourceKey;
+  MediaItem(this.bytes, this.type, this.group, {this.width = 0, this.height = 0, this.frames = 0, this.sourceKey = ''});
 }
 class _Video {
   final int total;
@@ -72,20 +73,27 @@ class StoreMedia extends ChangeNotifier {
     return true;
   }
   void _add(MediaItem item) {
-    if (!items.any((i) => _same(i.bytes, item.bytes))) items.add(item);
+    if (!items.any((i) => i.group == item.group && i.sourceKey == item.sourceKey && _same(i.bytes, item.bytes))) items.add(item);
   }
-  String _group(Uri u) {
+  String _group(Uri u, {int width = 0, int height = 0, bool video = false}) {
     final p = u.path.toLowerCase();
-    if (p.contains('/decorationvideo/')) return '店招视频候选';
+    if (p.contains('/decorationvideo/')) return video ? '店招视频' : '视频封面候选';
     if (p.contains('/wmproduct/')) return '商品图候选';
-    if (p.contains('/waimaipoi/') || p.contains('/decoratepic/')) return '装修图片候选';
-    if (p.contains('/travelcube/') || p.contains('/ugccontentpic/')) return '界面素材候选';
+    if (p.contains('/waimaipoi/') && width == 192 && height == 192) return 'LOGO候选';
+    if (p.contains('/business/') || p.contains('/decoratepic/')) {
+      if (width == 750 && height == 250) return '海报候选';
+      if (width == 750 && height == 500) return '店招候选';
+      if (width == 240 && height == 330) return '图片墙候选';
+      return '其他装修候选';
+    }
+    if (p.contains('/waimaipoi/')) return '其他装修候选';
+    if (p.contains('/travelcube/') || p.contains('/ugccontentpic/') || p.contains('/cell/')) return '界面素材候选';
     return '其他图片';
   }
   Future<void> ingest(Uri url, String mime, int status, String? range, Uint8List bytes, int generation) async {
     if (generation != _generation || !hosts.contains(url.host) || bytes.isEmpty) return;
     if (mime.startsWith('video/mp4')) {
-      if (status == 200) { if (_mp4(bytes)) _add(MediaItem(bytes, 'mp4', _group(url))); else dropped++; return; }
+      if (status == 200) { if (_mp4(bytes)) _add(MediaItem(bytes, 'mp4', _group(url, video: true), sourceKey: url.host + url.path)); else dropped++; return; }
       if (status != 206) return;
       final m = RegExp(r'^bytes\s+(\d+)-(\d+)/(\d+)$', caseSensitive: false).firstMatch(range ?? '');
       if (m == null) { dropped++; return; }
@@ -99,7 +107,7 @@ class StoreMedia extends ChangeNotifier {
       }
       v.parts[a] = bytes;
       final all = v.assemble();
-      if (all != null) { _videos.remove(key); if (_mp4(all)) _add(MediaItem(all, 'mp4', _group(url))); else dropped++; }
+      if (all != null) { _videos.remove(key); if (_mp4(all)) _add(MediaItem(all, 'mp4', _group(url, video: true), sourceKey: url.host + url.path)); else dropped++; }
       return;
     }
     if (status != 200 || !mime.startsWith('image/')) return;
@@ -114,7 +122,7 @@ class StoreMedia extends ChangeNotifier {
       frame.image.dispose();
       if (generation != _generation) return;
       if (size + bytes.length > limit) { dropped++; return; }
-      _add(MediaItem(bytes, type, _group(url), width: width, height: height, frames: frames));
+      _add(MediaItem(bytes, type, _group(url, width: width, height: height), width: width, height: height, frames: frames, sourceKey: url.host + url.path));
     } catch (_) { if (generation == _generation) dropped++; }
     finally { codec?.dispose(); }
   }
@@ -155,7 +163,7 @@ class StoreMedia extends ChangeNotifier {
     final archive = Archive();
     for (var i = 0; i < selected.length; i++) {
       final m = selected[i];
-      final category = m.type == 'mp4' ? 'video' : m.frames > 1 ? 'animated' : 'static';
+      final category = m.group;
       final name = category + '/' + (i + 1).toString().padLeft(4, '0') + '.' + m.type;
       archive.addFile(ArchiveFile(name, m.bytes.length, m.bytes));
     }
@@ -171,7 +179,7 @@ class _StoreMediaPageState extends State<StoreMediaPage> {
   final s = StoreMedia.instance;
   String filter = '全部';
   bool busy = false;
-  List<MediaItem> get visible => s.items.where((m) => filter == '全部' || (filter == '视频' && m.type == 'mp4') || (filter == '动图' && m.frames > 1) || (filter == '静态' && m.type != 'mp4' && m.frames <= 1)).toList();
+  List<MediaItem> get visible => s.items.where((m) => filter == '全部' || (filter == '视频' && m.type == 'mp4') || (filter == '动图' && m.frames > 1) || (filter == '静态' && m.type != 'mp4' && m.frames <= 1) || m.group == filter).toList();
   Future<void> run(Future<void> Function() task) async {
     setState(() => busy = true);
     try { await task(); } catch (_) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('处理失败，请检查文件或权限'))); }
@@ -188,7 +196,7 @@ class _StoreMediaPageState extends State<StoreMediaPage> {
         TextButton(onPressed: busy ? null : s.clear, child: const Text('清空')),
       ]),
       Text('素材 ' + s.items.length.toString() + ' | 未合并视频 ' + s.incomplete.toString() + ' | 跳过 ' + s.dropped.toString()),
-      Wrap(spacing: 6, children: ['全部', '视频', '动图', '静态'].map((f) => ChoiceChip(label: Text(f), selected: filter == f, onSelected: (_) => setState(() => filter = f))).toList()),
+      Wrap(spacing: 6, children: ['全部', '图片墙候选', '海报候选', '店招候选', 'LOGO候选', '视频封面候选', '店招视频', '视频', '动图', '静态'].map((f) => ChoiceChip(label: Text(f), selected: filter == f, onSelected: (_) => setState(() => filter = f))).toList()),
       Expanded(child: GridView.builder(padding: const EdgeInsets.all(8), gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, childAspectRatio: 0.9), itemCount: visible.length, itemBuilder: (_, i) {
         final m = visible[i];
         return Card(clipBehavior: Clip.antiAlias, child: Column(children: [Expanded(child: m.type == 'mp4' ? const Center(child: Icon(Icons.movie, size: 48)) : Image.memory(m.bytes, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image))), Text(m.group + ' · ' + m.type.toUpperCase()), Text(m.type == 'mp4' ? m.bytes.length.toString() + ' bytes' : m.width.toString() + '×' + m.height.toString() + ' · ' + m.frames.toString() + ' 帧')]));
